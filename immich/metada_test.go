@@ -136,6 +136,6 @@ func Test_searchMetadataRequest(t *testing.T) {
 		t.Errorf("expecting 2 assets, got: %d", len(rest.Assets.Items))
 	}
 	if rest.Assets.NextPage != 2 {
-		t.Errorf("expecting next page 2, got: %d", rest.Assets.NextPage)
+		t.Errorf("expecting next page, got: %d", rest.Assets.NextPage)
 	}
 }

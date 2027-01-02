@@ -196,33 +196,15 @@ func (ic *ImmichClient) UpdateAssets(ctx context.Context, ids []string,
 	latitude float64, longitude float64,
 	removeParent bool, stackParentID string,
 ) error {
+	major, err := ic.supportedMajorVersion()
+	if err != nil {
+		return err
+	}
+	if major == 4 {
+		return fmt.Errorf("bulk asset updates are not implemented for Immich v4")
+	}
 	if ic.dryRun {
 		return nil
-	}
-
-	if ic.usesPatchAssetUpdates() {
-		if removeParent || stackParentID != "" {
-			return fmt.Errorf("stack changes are not supported by the Immich v4 bulk asset update endpoint")
-		}
-		type updAssetsV4 struct {
-			IDs        []string `json:"ids"`
-			Visibility string   `json:"visibility"`
-			IsFavorite bool     `json:"isFavorite"`
-			Latitude   float64  `json:"latitude"`
-			Longitude  float64  `json:"longitude"`
-		}
-		visibility := "timeline"
-		if isArchived {
-			visibility = "archive"
-		}
-		param := updAssetsV4{
-			IDs:        ids,
-			Visibility: visibility,
-			IsFavorite: isFavorite,
-			Latitude:   latitude,
-			Longitude:  longitude,
-		}
-		return ic.newServerCall(ctx, "updateAssets").do(patchRequest("/assets", setJSONBody(param)))
 	}
 
 	type updAssets struct {
@@ -249,13 +231,14 @@ func (ic *ImmichClient) UpdateAssets(ctx context.Context, ids []string,
 
 // UpdAssetField is used to update asset with fields given in the struct fields
 type UpdAssetField struct {
-	IsArchived       bool      `json:"isArchived,omitempty"`
-	IsFavorite       bool      `json:"isFavorite,omitempty"`
-	Latitude         float64   `json:"latitude,omitempty"`
-	Longitude        float64   `json:"longitude,omitempty"`
-	Description      string    `json:"description,omitempty"`
-	Rating           int       `json:"rating,omitempty"`
-	DateTimeOriginal time.Time `json:"dateTimeOriginal,omitempty"`
+	IsArchived       bool              `json:"isArchived,omitempty"`
+	IsFavorite       bool              `json:"isFavorite,omitempty"`
+	Latitude         float64           `json:"latitude,omitempty"`
+	Longitude        float64           `json:"longitude,omitempty"`
+	Description      string            `json:"description,omitempty"`
+	Rating           int               `json:"rating,omitempty"`
+	DateTimeOriginal time.Time         `json:"dateTimeOriginal,omitempty"`
+	Visibility       assets.Visibility `json:"visibility,omitempty"`
 }
 
 // MarshalJSON customizes the JSON marshaling for the UpdAssetField struct.
@@ -264,13 +247,14 @@ type UpdAssetField struct {
 func (u UpdAssetField) MarshalJSON() ([]byte, error) {
 	// withGPS is a struct that always includes Latitude and Longitude in the JSON output.
 	type withGPS struct {
-		IsArchived       bool      `json:"isArchived,omitempty"`
-		IsFavorite       bool      `json:"isFavorite,omitempty"`
-		Latitude         float64   `json:"latitude"`
-		Longitude        float64   `json:"longitude"`
-		Description      string    `json:"description,omitempty"`
-		Rating           int       `json:"rating,omitempty"`
-		DateTimeOriginal time.Time `json:"dateTimeOriginal,omitempty"`
+		IsArchived       bool              `json:"isArchived,omitempty"`
+		IsFavorite       bool              `json:"isFavorite,omitempty"`
+		Latitude         float64           `json:"latitude"`
+		Longitude        float64           `json:"longitude"`
+		Description      string            `json:"description,omitempty"`
+		Rating           int               `json:"rating,omitempty"`
+		DateTimeOriginal time.Time         `json:"dateTimeOriginal,omitempty"`
+		Visibility       assets.Visibility `json:"visibility,omitempty"`
 	}
 
 	// alias is used to omit Latitude and Longitude when they are zero.
@@ -286,15 +270,23 @@ func (u UpdAssetField) MarshalJSON() ([]byte, error) {
 }
 
 func (ic *ImmichClient) UpdateAsset(ctx context.Context, id string, param UpdAssetField) (*Asset, error) {
+	major, err := ic.supportedMajorVersion()
+	if err != nil {
+		return nil, err
+	}
 	if ic.dryRun {
 		return nil, nil
 	}
 	r := Asset{}
 	request := putRequest
-	if ic.usesPatchAssetUpdates() {
+	if major == 4 {
 		request = patchRequest
+		if param.IsArchived {
+			param.IsArchived = false
+			param.Visibility = assets.VisibilityArchive
+		}
 	}
-	err := ic.newServerCall(ctx, "updateAsset").do(request("/assets/"+id, setJSONBody(param)), responseJSON(&r))
+	err = ic.newServerCall(ctx, "updateAsset").do(request("/assets/"+id, setJSONBody(param)), responseJSON(&r))
 	return &r, err
 }
 

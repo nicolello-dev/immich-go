@@ -103,21 +103,15 @@ func (sc *serverCall) decodeServerError(resp *http.Response) serverError {
 		}
 	}
 
-	v := sc.ic.serverVersion
-	switch {
-	case v != nil && v.Major() < 3:
+	if v := sc.ic.serverVersion; v != nil && v.Major() < 3 {
 		var e serverErrorV2
 		_ = json.Unmarshal(body, &e)
 		return e
-	case v != nil && v.Major() == 4:
-		e := serverErrorV4{CorrelationID: resp.Header.Get("X-Correlation-ID")}
-		_ = json.Unmarshal(body, &e)
-		return e
-	default:
-		e := serverErrorV3{CorrelationID: resp.Header.Get("X-Correlation-ID")}
-		_ = json.Unmarshal(body, &e)
-		return e
 	}
+
+	e := serverErrorV3{CorrelationID: resp.Header.Get("X-Correlation-ID")}
+	_ = json.Unmarshal(body, &e)
+	return e
 }
 
 func (sc *serverCall) joinError(err error) error {

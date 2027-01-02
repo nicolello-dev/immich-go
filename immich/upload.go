@@ -33,6 +33,9 @@ func setContextValue(kv map[string]string) serverRequestOption {
 }
 
 func (ic *ImmichClient) uploadAsset(ctx context.Context, la *assets.Asset, endPoint string, replaceID string) (AssetResponse, error) {
+	if _, err := ic.supportedMajorVersion(); err != nil {
+		return AssetResponse{}, err
+	}
 	if ic.dryRun {
 		return AssetResponse{
 			ID:     uuid.NewString(),

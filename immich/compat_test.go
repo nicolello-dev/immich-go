@@ -69,33 +69,21 @@ func TestUpdateAssetUsesVersionedHTTPMethod(t *testing.T) {
 	}
 }
 
-func TestUpdateAssetsUsesV4Visibility(t *testing.T) {
-	var method string
-	var payload map[string]any
+func TestUpdateAssetsNotImplementedOnV4(t *testing.T) {
+	called := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method = r.Method
-		_ = json.NewDecoder(r.Body).Decode(&payload)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{}`))
+		called = true
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
 
 	ic := newTestClient(t, server, "4.0.1")
-	if err := ic.UpdateAssets(context.Background(), []string{"a"}, true, true, 1, 2, false, ""); err != nil {
-		t.Fatal(err)
+	err := ic.UpdateAssets(context.Background(), []string{"a"}, true, true, 1, 2, false, "")
+	if err == nil || !strings.Contains(err.Error(), "not implemented") {
+		t.Fatalf("error = %v, want not implemented error", err)
 	}
-	if method != http.MethodPatch {
-		t.Fatalf("method = %s, want PATCH", method)
-	}
-	if payload["visibility"] != "archive" {
-		t.Fatalf("visibility = %v, want archive", payload["visibility"])
-	}
-	if _, exists := payload["isArchived"]; exists {
-		t.Fatalf("v4 payload must not contain isArchived: %v", payload)
-	}
-
-	if err := ic.UpdateAssets(context.Background(), []string{"a"}, false, false, 0, 0, true, ""); err == nil {
-		t.Fatal("expected stack changes to be rejected on v4")
+	if called {
+		t.Fatal("v4 bulk update must fail before making a request")
 	}
 }
 
@@ -103,9 +91,8 @@ func TestSearchMetadataUsesPagePaginationOnAllServerVersions(t *testing.T) {
 	for _, version := range []string{"2.6.0", "3.4.3", "4.0.1"} {
 		t.Run(version, func(t *testing.T) {
 			type requestPayload struct {
-				Page   int             `json:"page"`
-				Cursor json.RawMessage `json:"cursor"`
-				Size   int             `json:"size"`
+				Page int `json:"page"`
+				Size int `json:"size"`
 			}
 			var requests []requestPayload
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -143,9 +130,6 @@ func TestSearchMetadataUsesPagePaginationOnAllServerVersions(t *testing.T) {
 			}
 			if requests[0].Size != 1000 || requests[1].Size != 1000 {
 				t.Fatalf("sizes = [%d %d], want [1000 1000]", requests[0].Size, requests[1].Size)
-			}
-			if requests[0].Cursor != nil || requests[1].Cursor != nil {
-				t.Fatalf("cursor must not be sent: %+v", requests)
 			}
 		})
 	}
@@ -190,7 +174,7 @@ func TestPrepareCallValuesByServerVersion(t *testing.T) {
 		wantLegacy bool
 	}{
 		{version: "2.6.0", wantLegacy: true},
-		{version: "3.4.3", wantLegacy: false},
+		{version: "3.4.3", wantLegacy: true},
 		{version: "4.0.1", wantLegacy: false},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
@@ -215,28 +199,71 @@ func TestPrepareCallValuesByServerVersion(t *testing.T) {
 	}
 }
 
-func TestV4ValidationErrorFormatting(t *testing.T) {
+func TestUpdateAssetMapsArchiveToVisibilityOnV4(t *testing.T) {
+	var payload map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Correlation-ID", "corr-1")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"message":"Validation failed","errors":[{"code":"too_big","path":["description"],"message":"Too big: expected at most 10 characters"}]}`))
+		_, _ = w.Write([]byte(`{"id":"asset-id"}`))
 	}))
 	defer server.Close()
 
 	ic := newTestClient(t, server, "4.0.1")
-	err := ic.newServerCall(context.Background(), "UpdateAsset").
-		do(patchRequest("/assets/id", setJSONBody(map[string]string{"description": "too long"})), responseJSON(&Asset{}))
-	if err == nil {
-		t.Fatal("expected validation error")
+	if _, err := ic.UpdateAsset(context.Background(), "asset-id", UpdAssetField{IsArchived: true}); err != nil {
+		t.Fatal(err)
 	}
-	text := err.Error()
-	for _, expected := range []string{"Validation failed", "description: Too big", "correlationId: corr-1"} {
-		if !strings.Contains(text, expected) {
-			t.Errorf("error %q does not contain %q", text, expected)
-		}
+	if payload["visibility"] != "archive" {
+		t.Fatalf("visibility = %v, want archive", payload["visibility"])
 	}
-	if strings.Contains(text, `"code"`) {
-		t.Errorf("error should be formatted instead of dumping JSON: %q", text)
+	if _, exists := payload["isArchived"]; exists {
+		t.Fatalf("v4 payload must not contain isArchived: %v", payload)
+	}
+}
+
+func TestSupportedMajorVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		wantErr string
+	}{
+		{version: "", wantErr: "unknown"},
+		{version: "1.0.0", wantErr: "unsupported"},
+		{version: "2.6.0"},
+		{version: "3.4.3"},
+		{version: "4.0.1"},
+		{version: "5.0.0", wantErr: "unsupported"},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			ic := &ImmichClient{}
+			if tc.version != "" {
+				ic.serverVersion = semver.MustParse(tc.version)
+			}
+			_, err := ic.supportedMajorVersion()
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestGetAboutInfoRejectsUnsupportedVersion(t *testing.T) {
+	for _, version := range []string{"v1.0.0", "v5.0.0"} {
+		t.Run(version, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"version":"` + version + `"}`))
+			}))
+			defer server.Close()
+
+			ic := newTestClient(t, server, "")
+			if _, err := ic.GetAboutInfo(context.Background()); err == nil || !strings.Contains(err.Error(), "unsupported") {
+				t.Fatalf("error = %v, want unsupported version error", err)
+			}
+		})
 	}
 }

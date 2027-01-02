@@ -100,6 +100,9 @@ func (ic *ImmichClient) GetAboutInfo(ctx context.Context) (AboutInfo, error) {
 		if err != nil {
 			return a, fmt.Errorf("error parsing server version: %w", err)
 		}
+		if _, err := ic.supportedMajorVersion(); err != nil {
+			return a, err
+		}
 	}
 	return a, err
 }

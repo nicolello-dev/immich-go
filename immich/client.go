@@ -2,6 +2,7 @@ package immich
 
 import (
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -37,16 +38,21 @@ func (ic *ImmichClient) Version() *semver.Version {
 	return ic.serverVersion
 }
 
-// usesPatchAssetUpdates reports whether asset updates must use PATCH.
-// Immich v4 replaced the legacy PUT endpoints.
-func (ic *ImmichClient) usesPatchAssetUpdates() bool {
-	return ic.serverVersion != nil && ic.serverVersion.Major() >= 4
+func (ic *ImmichClient) supportedMajorVersion() (uint64, error) {
+	if ic.serverVersion == nil {
+		return 0, fmt.Errorf("Immich server version is unknown; call GetAboutInfo first")
+	}
+	major := ic.serverVersion.Major()
+	if major < 2 || major > 4 {
+		return 0, fmt.Errorf("unsupported Immich server version %s; supported major versions are 2 through 4", ic.serverVersion)
+	}
+	return major, nil
 }
 
 // usesLegacyUploadFields reports whether the upload request should include
-// fields that were removed from Immich v3's upload DTO.
+// fields that were removed from Immich v4's upload DTO.
 func (ic *ImmichClient) usesLegacyUploadFields() bool {
-	return ic.serverVersion == nil || ic.serverVersion.Major() < 3
+	return ic.serverVersion != nil && ic.serverVersion.Major() < 4
 }
 
 func (ic *ImmichClient) SetEndPoint(endPoint string) {
