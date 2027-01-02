@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/simulot/immich-go/internal/assets"
@@ -262,7 +261,7 @@ type searchMetadataResponse struct {
 		Total    int      `json:"total"`
 		Count    int      `json:"count"`
 		Items    []*Asset `json:"items"`
-		NextPage *string  `json:"nextPage"`
+		NextPage int      `json:"nextPage,string"`
 	}
 }
 
@@ -320,14 +319,13 @@ func (ic *ImmichClient) callSearchMetadata(ctx context.Context, query *SearchMet
 			}
 		}
 
-		if resp.Assets.NextPage == nil || *resp.Assets.NextPage == "" {
+		if resp.Assets.NextPage == 0 {
 			return nil
 		}
-		nextPage, err := strconv.Atoi(*resp.Assets.NextPage)
-		if err != nil || nextPage <= request.Page {
-			return fmt.Errorf("invalid next page %q returned by search", *resp.Assets.NextPage)
+		if resp.Assets.NextPage <= request.Page {
+			return fmt.Errorf("invalid next page %d returned by search", resp.Assets.NextPage)
 		}
-		request.Page = nextPage
+		request.Page = resp.Assets.NextPage
 	}
 }
 
